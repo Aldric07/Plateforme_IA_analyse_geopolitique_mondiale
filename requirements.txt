@@ -1,0 +1,36 @@
+pandas
+polars
+numpy
+
+# Database
+duckdb
+sqlalchemy
+
+# HTTP & scraping
+requests
+beautifulsoup4
+playwright
+praw
+
+# Parsing & utilities
+pyyaml
+python-dotenv
+
+# NLP & embeddings
+sentence-transformers
+scikit-learn
+
+# LLM / RAG
+langchain
+ollama
+llama-index
+
+# Visualization
+plotly
+streamlit
+
+# Geospatial
+geopandas
+
+# Development
+ipykernel

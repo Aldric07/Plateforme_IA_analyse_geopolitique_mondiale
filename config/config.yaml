@@ -1,0 +1,24 @@
+project:
+  name: geopolitics-signals
+  environment: dev
+
+database:
+  type: duckdb
+  path: data/database/geopolitics.duckdb
+
+sources:
+
+  world_bank:
+    enabled: true
+    type: api
+    base_url: "https://api.worldbank.org/v2/"
+    format: json
+
+  world_happiness:
+    enabled: true
+    type: csv
+    path: data/external/world_happiness.csv
+
+storage:
+  raw_data_path: data/raw/
+  processed_data_path: data/processed/
