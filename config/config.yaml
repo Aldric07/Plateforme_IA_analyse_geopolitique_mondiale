@@ -19,6 +19,13 @@ sources:
     type: csv
     path: data/external/world_happiness.csv
 
+  x_twitter:
+    enabled: true
+    type: scraping
+    rate_limit: 3.0
+    cache_ttl: 86400
+    tweet_limit: 100
+
 storage:
   raw_data_path: data/raw/
   processed_data_path: data/processed/
