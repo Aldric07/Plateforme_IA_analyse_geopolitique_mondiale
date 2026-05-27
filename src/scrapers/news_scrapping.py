@@ -236,11 +236,25 @@ def transform_newsapi_data(all_records: list[dict]) -> pl.DataFrame:
             "(3) quota non dépassé (500 req/jour)."
         )
 
-    df = pl.DataFrame(all_records)
+    df = pl.DataFrame(
+    all_records,
+    schema={
+        "article_id": pl.Utf8,
+        "query": pl.Utf8,
+        "country": pl.Utf8,
+        "title": pl.Utf8,
+        "description": pl.Utf8,
+        "content": pl.Utf8,
+        "source": pl.Utf8,
+        "author": pl.Utf8,
+        "url": pl.Utf8,
+        "date": pl.Utf8,
+    }
+)
 
     # Typage
     df = df.with_columns(
-        pl.col("date").str.to_date("%Y-%m-%d", strict=False),
+    pl.col("date").cast(pl.Utf8).str.to_date("%Y-%m-%d", strict=False)
     )
 
     # Colonne year pour jointure avec World Bank / WHR
@@ -302,13 +316,35 @@ def save_to_duckdb(df: pl.DataFrame) -> None:
             url         VARCHAR,
             date        DATE
         )
-    """)
+    """) 
 
-    conn.execute("INSERT OR IGNORE INTO newsapi_articles SELECT * FROM df")
+    conn.register("df_view", df.to_arrow())
 
-    count = conn.execute(
-        "SELECT COUNT(*) FROM newsapi_articles"
-    ).fetchone()[0]
+    # MERGE pour upsert propre sur article_id (évite les Duplicate key)
+    cols = [
+        "article_id","query","country","year","title","description",
+        "content","source","author","url","date"
+    ]
+    pk_cols = ["article_id"]
+    non_pk = [c for c in cols if c not in pk_cols]
+    update_set = ", ".join([f"{c} = source.{c}" for c in non_pk])
+    insert_cols = ", ".join(cols)
+    insert_vals = ", ".join([f"source.{c}" for c in cols])
+    on_clause = " AND ".join([f"target.{c} = source.{c}" for c in pk_cols])
+
+    merge_sql = f"""
+        MERGE INTO newsapi_articles AS target
+        USING df_view AS source
+        ON {on_clause}
+        WHEN MATCHED THEN
+            UPDATE SET {update_set}
+        WHEN NOT MATCHED THEN
+            INSERT ({insert_cols}) VALUES ({insert_vals})
+    """
+
+    conn.execute(merge_sql)
+
+    count = conn.execute("SELECT COUNT(*) FROM newsapi_articles").fetchone()[0]
     conn.close()
 
     print(f"  → DuckDB updated — {count} total articles in newsapi_articles")

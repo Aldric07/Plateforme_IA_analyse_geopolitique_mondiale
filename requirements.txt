@@ -1,36 +1,21 @@
-pandas
-polars
-numpy
+# WorldMap Project — Dépendances Python
+# pip install -r requirements.txt
 
-# Database
-duckdb
-sqlalchemy
+# Scraping & HTTP
+requests>=2.31.0
+playwright>=1.40.0          # optionnel : pour les sites JS-heavy
 
-# HTTP & scraping
-requests
-beautifulsoup4
-playwright
-praw
+# Data processing
+polars>=0.20.0
+duckdb>=0.10.0
 
-# Parsing & utilities
-pyyaml
-python-dotenv
+# API
+fastapi>=0.110.0
+uvicorn[standard]>=0.29.0
 
-# NLP & embeddings
-sentence-transformers
-scikit-learn
+# Utils
+python-dotenv>=1.0.0
 
-# LLM / RAG
-langchain
-ollama
-llama-index
-
-# Visualization
-plotly
-streamlit
-
-# Geospatial
-geopandas
-
-# Development
-ipykernel
+# Dev
+pytest>=7.4.0
+httpx>=0.27.0                # pour tester FastAPI

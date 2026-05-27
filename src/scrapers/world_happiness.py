@@ -1,5 +1,6 @@
 import polars as pl
 from pathlib import Path
+import duckdb
 
 from src.utils.config_loader import load_config
 
@@ -9,6 +10,7 @@ from src.utils.config_loader import load_config
 config = load_config()
 
 RAW_PATH = config["storage"]["raw_data_path"]
+DB_PATH  = config["database"]["path"]
 
 # =========================
 # COLUMN NAME MAPPING
@@ -197,6 +199,79 @@ def save_raw_data(df: pl.DataFrame) -> None:
     print(f"  → Raw dataset saved: {output_path}")
 
 
+def save_to_duckdb(df: pl.DataFrame) -> None:
+    """
+    Sauvegarde le DataFrame `df` dans DuckDB en effectuant un upsert
+    sur (country_code, year) via MERGE.
+    """
+    Path(DB_PATH).parent.mkdir(parents=True, exist_ok=True)
+    conn = duckdb.connect(DB_PATH)
+
+    try:
+        cols = df.columns
+        col_defs = []
+        for col in cols:
+            dtype = df.schema[col]
+            if dtype == pl.Int32 or dtype == pl.Int64:
+                sql_type = "INTEGER"
+            elif dtype == pl.Float64 or dtype == pl.Float32:
+                sql_type = "DOUBLE"
+            else:
+                sql_type = "VARCHAR"
+            col_defs.append(f"{col} {sql_type}")
+
+        pk = "country, year"
+        # Si la table existe mais a un schéma incompatible (ex: NOT NULL
+        # sur country_code), on la recrée proprement. world_happiness contient
+        # généralement peu de lignes brutes donc le DROP est acceptable.
+        conn.execute("DROP TABLE IF EXISTS world_happiness")
+
+        conn.execute(f"""
+            CREATE TABLE world_happiness (
+                {', '.join(col_defs)},
+                PRIMARY KEY ({pk})
+            )
+        """)
+
+        # Ajouter colonnes manquantes si nécessaire
+        existing_cols = {
+            row[0] for row in
+            conn.execute("SELECT column_name FROM information_schema.columns "
+                         "WHERE table_name = 'world_happiness'").fetchall()
+        }
+        for col in cols:
+            if col not in existing_cols:
+                conn.execute(f"ALTER TABLE world_happiness ADD COLUMN {col} DOUBLE")
+                print(f"    + Colonne ajoutée : {col}")
+
+        # MERGE depuis la vue temporaire
+        conn.register("df_view", df.to_arrow())
+
+        pk_cols = ["country", "year"]
+        non_pk_cols = [c for c in cols if c not in pk_cols]
+        update_set = ", ".join([f"{c} = source.{c}" for c in non_pk_cols]) if non_pk_cols else ""
+        insert_cols = ", ".join(cols)
+        insert_vals = ", ".join([f"source.{c}" for c in cols])
+        on_clause = " AND ".join([f"target.{c} = source.{c}" for c in pk_cols])
+
+        merge_sql = f"""
+            MERGE INTO world_happiness AS target
+            USING df_view AS source
+            ON {on_clause}
+            WHEN MATCHED THEN
+                UPDATE SET {update_set}
+            WHEN NOT MATCHED THEN
+                INSERT ({insert_cols}) VALUES ({insert_vals})
+        """
+
+        conn.execute(merge_sql)
+        count = conn.execute("SELECT COUNT(*) FROM world_happiness").fetchone()[0]
+        print(f"  → DuckDB : {count} lignes dans world_happiness")
+
+    finally:
+        conn.close()
+
+
 # =========================
 # DATA QUALITY CHECK
 # =========================
@@ -225,6 +300,9 @@ def run_pipeline() -> None:
 
     print("Saving raw data...")
     save_raw_data(df)
+
+    print("Saving to DuckDB...")
+    save_to_duckdb(df)
 
     print("World Happiness ingestion completed successfully.")
 
