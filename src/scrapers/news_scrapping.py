@@ -10,6 +10,7 @@ import polars as pl
 import duckdb
 from dotenv import load_dotenv
 
+from src.scrapers.data_cleaning import clean_newsapi_dataset, report_cleaning_summary
 from src.utils.config_loader import load_config
 
 load_dotenv()
@@ -397,6 +398,8 @@ def run_pipeline() -> None:
 
     print("\nTransforming data...")
     df = transform_newsapi_data(all_records)
+    df = clean_newsapi_dataset(df)
+    report_cleaning_summary(df, "NewsAPI")
 
     data_quality_check(df)
 

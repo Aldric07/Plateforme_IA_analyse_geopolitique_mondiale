@@ -8,6 +8,8 @@ playwright>=1.40.0          # optionnel : pour les sites JS-heavy
 # Data processing
 polars>=0.20.0
 duckdb>=0.10.0
+numpy>=1.26.0
+scipy>=1.11.0
 
 # API
 fastapi>=0.110.0

@@ -7,6 +7,7 @@ import duckdb
 from pathlib import Path
 from datetime import datetime
 
+from src.scrapers.data_cleaning import clean_world_bank_dataset, report_cleaning_summary
 from src.utils.config_loader import load_config
 
 # =========================
@@ -39,6 +40,14 @@ INDICATORS = {
     "unemployment":     "SL.UEM.TOTL.ZS",
     "inflation":        "FP.CPI.TOTL.ZG",
     "education":        "SE.TER.ENRR",
+    
+    # Proxies géopolitiques supplémentaires
+    "net_migration":    "SM.POP.NETM",      # flux migratoires nets
+    "poverty_rate":     "SI.POV.DDAY",      # pauvreté extrême (%)
+    "child_mortality":  "SP.DYN.IMRT.IN",   # mortalité infantile pour 1 000 naissances
+    "battle_deaths":    "VC.BTL.DETH",      # décès liés aux conflits armés
+    "gini_index":       "SI.POV.GINI",      # inégalité de revenu
+    "urban_population": "SP.URB.TOTL.IN.ZS", # urbains (% population)
 }
 
 JOIN_KEYS = ["country", "country_code", "year"]
@@ -369,6 +378,8 @@ def main() -> None:
     t0 = time.time()
 
     df = build_world_bank_dataset()
+    df = clean_world_bank_dataset(df)
+    report_cleaning_summary(df, "World Bank")
     data_quality_check(df)
 
     print("\nSaving raw data...")

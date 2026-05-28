@@ -2,6 +2,7 @@ import polars as pl
 from pathlib import Path
 import duckdb
 
+from src.scrapers.data_cleaning import clean_world_happiness_dataset, report_cleaning_summary
 from src.utils.config_loader import load_config
 
 # =========================
@@ -295,6 +296,8 @@ def run_pipeline() -> None:
 
     print("Transforming dataset...")
     df = transform_world_happiness(df)
+    df = clean_world_happiness_dataset(df)
+    report_cleaning_summary(df, "World Happiness")
 
     data_quality_check(df)
 

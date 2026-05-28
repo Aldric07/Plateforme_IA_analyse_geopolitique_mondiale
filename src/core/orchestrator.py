@@ -120,6 +120,24 @@ def run_news() -> bool:
 
 
 # ─────────────────────────────────────────────
+# PIPELINE : CORRELATION
+# ─────────────────────────────────────────────
+
+def run_correlation() -> bool:
+    log("Démarrage Correlation pipeline...", "START")
+    t0 = time.time()
+    try:
+        from src.analysis.correlation_engine import run_correlation_analysis
+        run_correlation_analysis(top_n=12)
+        log(f"Correlation terminé en {time.time()-t0:.1f}s", "OK")
+        return True
+    except Exception as e:
+        log(f"Correlation échoué : {e}", "ERROR")
+        traceback.print_exc()
+        return False
+
+
+# ─────────────────────────────────────────────
 # STATUS REPORT
 # ─────────────────────────────────────────────
 def print_status() -> None:
@@ -156,6 +174,10 @@ def run_all(only: str | None = None) -> None:
         results["news"] = run_news()
         print()
 
+    if only in (None, "corr"):
+        results["correlation"] = run_correlation()
+        print()
+
     # Rapport final
     elapsed = time.time() - total_start
     log("=" * 50, "INFO")
@@ -175,7 +197,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Orchestrateur des pipelines de scraping")
     parser.add_argument(
         "--only",
-        choices=["wb", "whr", "news"],
+        choices=["wb", "whr", "news", "corr"],
         default=None,
         help="Lancer uniquement un pipeline spécifique",
     )
