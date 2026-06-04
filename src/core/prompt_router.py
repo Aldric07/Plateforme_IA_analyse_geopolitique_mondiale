@@ -21,7 +21,30 @@ from src.utils.config_loader import load_config
 config  = load_config()
 DB_PATH = config["database"]["path"]
 
-Source = Literal["world_bank", "world_happiness", "news", "mixed"]
+Source = Literal["world_bank", "world_happiness", "news", "gdelt", "mixed"]
+
+NEWS_COUNTRY_TO_ISO3 = {
+    "ukraine": "UKR",
+    "russia": "RUS",
+    "israel": "ISR",
+    "iran": "IRN",
+    "china": "CHN",
+    "myanmar": "MMR",
+    "sudan": "SDN",
+    "france": "FRA",
+    "germany": "DEU",
+    "turkey": "TUR",
+    "brazil": "BRA",
+    "india": "IND",
+    "pakistan": "PAK",
+    "venezuela": "VEN",
+    "north korea": "PRK",
+    "ethiopia": "ETH",
+    "haiti": "HTI",
+    "united states": "USA",
+    "europe": None,
+    "africa": None,
+}
 
 # ─────────────────────────────────────────────
 # DATACLASS : définition d'un prompt prédéfini
@@ -276,15 +299,22 @@ PREDEFINED_PROMPTS: list[PromptDefinition] = [
         source      = "news",
         sql         = """
             SELECT
-                country                 AS country_code,
+                country_code,
                 country,
-                COUNT(*)                AS value
+                COUNT(*) AS value
             FROM newsapi_articles
-            WHERE query LIKE '%war%'
-               OR query LIKE '%conflict%'
-               OR query LIKE '%military%'
-               OR query LIKE '%coup%'
-            GROUP BY country
+            WHERE country_code IS NOT NULL
+              AND (
+                title       ILIKE '%war%'      OR title       ILIKE '%conflict%'
+                OR title    ILIKE '%military%' OR title       ILIKE '%coup%'
+                OR title    ILIKE '%invasion%' OR title       ILIKE '%attack%'
+                OR title    ILIKE '%missile%'  OR title       ILIKE '%troops%'
+                OR title    ILIKE '%killed%'   OR title       ILIKE '%offensive%'
+                OR description ILIKE '%war%'      OR description ILIKE '%conflict%'
+                OR description ILIKE '%military%' OR description ILIKE '%invasion%'
+                OR description ILIKE '%attack%'   OR description ILIKE '%troops%'
+              )
+            GROUP BY country_code, country
             ORDER BY value DESC
         """,
         value_label = "Articles sur conflits",
@@ -301,15 +331,22 @@ PREDEFINED_PROMPTS: list[PromptDefinition] = [
         source      = "news",
         sql         = """
             SELECT
-                country                 AS country_code,
+                country_code,
                 country,
-                COUNT(*)                AS value
+                COUNT(*) AS value
             FROM newsapi_articles
-            WHERE query LIKE '%crisis%'
-               OR query LIKE '%recession%'
-               OR query LIKE '%inflation%'
-               OR query LIKE '%IMF%'
-            GROUP BY country
+            WHERE country_code IS NOT NULL
+              AND (
+                title       ILIKE '%crisis%'    OR title       ILIKE '%recession%'
+                OR title    ILIKE '%inflation%' OR title       ILIKE '%IMF%'
+                OR title    ILIKE '%sanctions%' OR title       ILIKE '%debt%'
+                OR title    ILIKE '%economy%'   OR title       ILIKE '%gdp%'
+                OR title    ILIKE '%tariff%'    OR title       ILIKE '%unemployment%'
+                OR description ILIKE '%crisis%'    OR description ILIKE '%recession%'
+                OR description ILIKE '%inflation%' OR description ILIKE '%sanctions%'
+                OR description ILIKE '%economy%'   OR description ILIKE '%gdp%'
+              )
+            GROUP BY country_code, country
             ORDER BY value DESC
         """,
         value_label = "Articles sur crises éco.",
@@ -317,6 +354,130 @@ PREDEFINED_PROMPTS: list[PromptDefinition] = [
         color_scale = PALETTES["orange"],
         description = "Couverture médiatique des crises économiques (30 j.) — NewsAPI",
         tags        = ["économie", "crise", "instabilité"],
+    ),
+
+    PromptDefinition(
+        id          = "media_coverage",
+        label       = "Couverture médiatique mondiale",
+        icon        = "📰",
+        source      = "news",
+        sql         = """
+            SELECT
+                country_code,
+                country,
+                COUNT(*) AS value
+            FROM newsapi_articles
+            WHERE country_code IS NOT NULL
+            GROUP BY country_code, country
+            ORDER BY value DESC
+        """,
+        value_label = "Articles collectés",
+        unit        = "articles",
+        color_scale = PALETTES["blue"],
+        description = "Nombre total d'articles collectés par pays (30 derniers jours) — NewsAPI",
+        tags        = ["médias", "couverture", "presse"],
+    ),
+
+    # ── GDELT ────────────────────────────────────────────────────────
+    PromptDefinition(
+        id          = "most_unstable_countries",
+        label       = "Pays les plus instables",
+        icon        = "🔥",
+        source      = "gdelt",
+        sql         = """
+            SELECT
+                g.country_code,
+                COALESCE(wb.country, g.country_code) AS country,
+                ROUND(g.instability_index, 2) AS value
+            FROM gdelt_events g
+            LEFT JOIN (
+                SELECT DISTINCT country_code, FIRST(country) AS country
+                FROM world_bank_data GROUP BY country_code
+            ) wb ON g.country_code = wb.country_code
+            WHERE g.instability_index IS NOT NULL
+            ORDER BY value DESC
+        """,
+        value_label = "Indice d'instabilité",
+        unit        = "/ 10",
+        color_scale = PALETTES["red"],
+        description = "Indice composite GDELT : hostilité + tonalité médiatique + ratio conflits (7 derniers jours)",
+        tags        = ["instabilité", "conflit", "géopolitique", "GDELT"],
+    ),
+
+    PromptDefinition(
+        id          = "most_hostile_media_coverage",
+        label       = "Couverture médiatique hostile",
+        icon        = "📡",
+        source      = "gdelt",
+        sql         = """
+            SELECT
+                g.country_code,
+                COALESCE(wb.country, g.country_code) AS country,
+                ROUND(g.avg_tone, 2) AS value
+            FROM gdelt_events g
+            LEFT JOIN (
+                SELECT DISTINCT country_code, FIRST(country) AS country
+                FROM world_bank_data GROUP BY country_code
+            ) wb ON g.country_code = wb.country_code
+            WHERE g.avg_tone IS NOT NULL
+            ORDER BY value ASC
+        """,
+        value_label = "Tonalité médiatique",
+        unit        = "(négatif = hostile)",
+        color_scale = list(reversed(PALETTES["orange"])),
+        description = "Tonalité moyenne des articles médias mondiaux par pays — GDELT AvgTone",
+        tags        = ["médias", "opinion", "tonalité", "GDELT"],
+    ),
+
+    PromptDefinition(
+        id          = "most_cooperative_countries",
+        label       = "Pays les plus coopératifs",
+        icon        = "🤝",
+        source      = "gdelt",
+        sql         = """
+            SELECT
+                g.country_code,
+                COALESCE(wb.country, g.country_code) AS country,
+                ROUND(g.avg_goldstein, 2) AS value
+            FROM gdelt_events g
+            LEFT JOIN (
+                SELECT DISTINCT country_code, FIRST(country) AS country
+                FROM world_bank_data GROUP BY country_code
+            ) wb ON g.country_code = wb.country_code
+            WHERE g.avg_goldstein IS NOT NULL
+            ORDER BY value DESC
+        """,
+        value_label = "Score de coopération",
+        unit        = "(-10 à +10)",
+        color_scale = PALETTES["teal"],
+        description = "Score GoldsteinScale moyen : +10 = coopération maximale, -10 = conflit maximal — GDELT",
+        tags        = ["coopération", "diplomatie", "paix", "GDELT"],
+    ),
+
+    PromptDefinition(
+        id          = "most_conflict_events",
+        label       = "Foyers de conflits (GDELT)",
+        icon        = "💥",
+        source      = "gdelt",
+        sql         = """
+            SELECT
+                g.country_code,
+                COALESCE(wb.country, g.country_code) AS country,
+                g.conflict_events AS value
+            FROM gdelt_events g
+            LEFT JOIN (
+                SELECT DISTINCT country_code, FIRST(country) AS country
+                FROM world_bank_data GROUP BY country_code
+            ) wb ON g.country_code = wb.country_code
+            WHERE g.conflict_events IS NOT NULL
+              AND g.conflict_events > 0
+            ORDER BY value DESC
+        """,
+        value_label = "Événements de conflit",
+        unit        = "événements",
+        color_scale = PALETTES["purple"],
+        description = "Nombre d'événements de type conflit/hostilité recensés par GDELT (7 derniers jours)",
+        tags        = ["conflit", "guerre", "hostilité", "GDELT"],
     ),
 
     # ── MIXTE (WB + WHR) ─────────────────────────────────────────────
@@ -390,9 +551,66 @@ def run_prompt(prompt_id: str) -> dict:
 
     conn = duckdb.connect(DB_PATH, read_only=True)
     try:
-        df: pl.DataFrame = conn.execute(prompt.sql).pl()
+        # Vérification : la table GDELT existe-t-elle ?
+        if prompt.source == "gdelt":
+            existing_tables = {
+                row[0] for row in conn.execute(
+                    "SELECT table_name FROM information_schema.tables WHERE table_schema='main'"
+                ).fetchall()
+            }
+            if "gdelt_events" not in existing_tables:
+                conn.close()
+                return {
+                    "meta": {
+                        "id": prompt.id, "label": prompt.label, "icon": prompt.icon,
+                        "source": prompt.source, "value_label": prompt.value_label,
+                        "unit": prompt.unit, "color_scale": prompt.color_scale,
+                        "description": "⚠ Données GDELT non encore collectées. "
+                                       "Lance : python -m src.core.orchestrator --only gdelt",
+                        "tags": prompt.tags, "total": 0,
+                    },
+                    "data": [],
+                }
+
+        prompt_sql = prompt.sql
+        if prompt.source == "news":
+            existing_cols = {
+                row[0] for row in conn.execute(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = 'newsapi_articles'"
+                ).fetchall()
+            }
+            if "country_code" not in existing_cols:
+                prompt_sql = prompt.sql.replace(
+                    "SELECT\n                country_code,\n                country,",
+                    "SELECT\n                country AS country_code,\n                country,"
+                )
+                prompt_sql = prompt_sql.replace(
+                    "GROUP BY country_code, country",
+                    "GROUP BY country, country"
+                )
+
+        df: pl.DataFrame = conn.execute(prompt_sql).pl()
     finally:
         conn.close()
+
+    if prompt.source == "news":
+        df = df.with_columns(
+            pl.when(
+                pl.col("country_code").is_null() |
+                (pl.col("country_code") == "") |
+                (pl.col("country_code").str.len_chars() != 3)
+            )
+            .then(
+                pl.col("country").map_elements(
+                    lambda c: NEWS_COUNTRY_TO_ISO3.get(c.lower(), None)
+                    if isinstance(c, str) else None,
+                    return_dtype=pl.Utf8
+                )
+            )
+            .otherwise(pl.col("country_code"))
+            .alias("country_code")
+        )
 
     # Nettoyage : supprimer les lignes sans country_code
     df = df.filter(

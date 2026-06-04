@@ -39,6 +39,97 @@ def _load_table(table_name: str) -> pl.DataFrame:
         conn.close()
 
 
+def _load_news_table() -> pl.DataFrame | None:
+    conn = duckdb.connect(DB_PATH, read_only=True)
+    try:
+        tables = {
+            row[0] for row in conn.execute(
+                "SELECT table_name FROM information_schema.tables WHERE table_schema = 'main'"
+            ).fetchall()
+        }
+        if "newsapi_articles" not in tables:
+            return None
+    finally:
+        conn.close()
+
+    news = _load_table("newsapi_articles")
+    if news.is_empty():
+        return None
+    return news
+
+
+def _aggregate_news_signals(news: pl.DataFrame) -> tuple[pl.DataFrame, pl.DataFrame]:
+    news = news.with_columns(
+        pl.col("query").cast(pl.Utf8).str.to_lowercase().alias("query_lower")
+    )
+    news = news.with_columns(
+        pl.when(
+            pl.col("query_lower").str.contains("war|conflict|military|coup")
+        )
+        .then(1)
+        .otherwise(0)
+        .alias("conflict_flag"),
+        pl.when(
+            pl.col("query_lower").str.contains("crisis|recession|inflation|imf")
+        )
+        .then(1)
+        .otherwise(0)
+        .alias("economic_flag")
+    )
+
+    news_year = (
+        news.group_by(["country_code", "year"])
+            .agg([
+                pl.first("country").alias("country"),
+                pl.count().alias("news_total_articles"),
+                pl.sum("conflict_flag").alias("news_conflict_articles"),
+                pl.sum("economic_flag").alias("news_economic_articles"),
+            ])
+            .with_columns(
+                pl.when(
+                    pl.col("country_code").is_not_null() &
+                    (pl.col("country_code") != "")
+                )
+                .then(pl.col("country_code"))
+                .otherwise(pl.col("country"))
+                .alias("join_key")
+            )
+            .with_columns(pl.col("year").cast(pl.Int32))
+    )
+
+    news_country = (
+        news.with_columns(
+            pl.when(
+                pl.col("country_code").is_not_null() &
+                (pl.col("country_code") != "")
+            )
+            .then(pl.col("country_code"))
+            .otherwise(pl.col("country"))
+            .alias("join_key")
+        )
+        .group_by("join_key")
+        .agg([
+            pl.first("country").alias("country"),
+            pl.count().alias("news_total_articles"),
+            pl.sum("conflict_flag").alias("news_conflict_articles"),
+            pl.sum("economic_flag").alias("news_economic_articles"),
+        ])
+    )
+
+    news_year = news_year.rename({
+        "news_total_articles": "news__total_articles",
+        "news_conflict_articles": "news__conflict_articles",
+        "news_economic_articles": "news__economic_articles",
+    })
+    news_country = news_country.rename({
+        "news_total_articles": "news__country_total_articles",
+        "news_conflict_articles": "news__country_conflict_articles",
+        "news_economic_articles": "news__country_economic_articles",
+    })
+
+    return news_year, news_country
+
+
 def _make_join_key(df: pl.DataFrame) -> pl.DataFrame:
     if "country_code" not in df.columns or "country" not in df.columns:
         raise ValueError("Les tables doivent contenir les colonnes country_code et country")
@@ -69,6 +160,12 @@ def load_joined_dataset() -> pl.DataFrame:
     )
 
     joined = world_bank.join(world_happiness, on=["join_key", "year"], how="inner")
+
+    news = _load_news_table()
+    if news is not None:
+        news_year, news_country = _aggregate_news_signals(news)
+        joined = joined.join(news_year, on=["join_key", "year"], how="left")
+        joined = joined.join(news_country, on=["join_key"], how="left")
 
     if joined.is_empty():
         raise RuntimeError("Aucune ligne commune trouvée entre world_bank_data et world_happiness.")
@@ -114,37 +211,50 @@ def compute_correlations(df: pl.DataFrame) -> list[CorrelationResult]:
     bank_features = _numeric_feature_columns(df, "wb__")
     happy_features = _numeric_feature_columns(df, "whr__")
 
-    if not bank_features or not happy_features:
+    if not bank_features and not happy_features:
         raise RuntimeError(
             "Pas assez de variables numériques pour calculer la corrélation."
         )
 
+    news_features = _numeric_feature_columns(df, "news__")
+
     results: list[CorrelationResult] = []
-    for wb_col in bank_features:
-        for whr_col in happy_features:
-            pair_df = df.select([wb_col, whr_col]).drop_nulls()
-            if pair_df.is_empty():
-                continue
 
-            data = pair_df.to_numpy()
-            x = data[:, 0].astype(float)
-            y = data[:, 1].astype(float)
-            corr = _safe_correlation(x, y)
-            if corr is None:
-                continue
+    def compute_pairs(cols_a: list[str], cols_b: list[str]) -> None:
+        for a in cols_a:
+            for b in cols_b:
+                pair_df = df.select([a, b]).drop_nulls()
+                if pair_df.is_empty():
+                    continue
 
-            pearson_corr, pearson_p, spearman_corr, spearman_p = corr
-            results.append(
-                CorrelationResult(
-                    feature_x=wb_col,
-                    feature_y=whr_col,
-                    pearson=pearson_corr,
-                    pearson_p=pearson_p,
-                    spearman=spearman_corr,
-                    spearman_p=spearman_p,
-                    n_samples=len(x),
+                data = pair_df.to_numpy()
+                x = data[:, 0].astype(float)
+                y = data[:, 1].astype(float)
+                corr = _safe_correlation(x, y)
+                if corr is None:
+                    continue
+
+                pearson_corr, pearson_p, spearman_corr, spearman_p = corr
+                results.append(
+                    CorrelationResult(
+                        feature_x=a,
+                        feature_y=b,
+                        pearson=pearson_corr,
+                        pearson_p=pearson_p,
+                        spearman=spearman_corr,
+                        spearman_p=spearman_p,
+                        n_samples=len(x),
+                    )
                 )
-            )
+
+    if bank_features and happy_features:
+        compute_pairs(bank_features, happy_features)
+
+    if news_features:
+        if bank_features:
+            compute_pairs(bank_features, news_features)
+        if happy_features:
+            compute_pairs(happy_features, news_features)
 
     return results
 
@@ -209,8 +319,14 @@ def save_results(results: list[CorrelationResult], file_name: str | None = None)
 def run_correlation_analysis(top_n: int = 10) -> list[CorrelationResult]:
     print("=== CORRELATION ANALYSIS ===")
     joined = load_joined_dataset()
+    news_count = len(_numeric_feature_columns(joined, 'news__'))
+    wb_count = len(_numeric_feature_columns(joined, 'wb__'))
+    whr_count = len(_numeric_feature_columns(joined, 'whr__'))
+    header = f"Variables disponibles : {wb_count} WB x {whr_count} WHR"
+    if news_count:
+        header += f" x {news_count} News"
     print(f"Lignes alignées sur pays+année : {joined.height}")
-    print(f"Variables disponibles : {len(_numeric_feature_columns(joined, 'wb__'))} WB x {len(_numeric_feature_columns(joined, 'whr__'))} WHR")
+    print(header)
 
     results = compute_correlations(joined)
     print(f"Corrélations calculées : {len(results)}")

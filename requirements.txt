@@ -3,7 +3,6 @@
 
 # Scraping & HTTP
 requests>=2.31.0
-playwright>=1.40.0          # optionnel : pour les sites JS-heavy
 
 # Data processing
 polars>=0.20.0
@@ -15,9 +14,13 @@ scipy>=1.11.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 
+# LLM — Ollama local (qwen2.5:3b)
+# Le CLI Ollama s'installe séparément : curl -fsSL https://ollama.com/install.sh | sh
+ollama>=0.6.0
+
 # Utils
 python-dotenv>=1.0.0
 
 # Dev
 pytest>=7.4.0
-httpx>=0.27.0                # pour tester FastAPI
+httpx>=0.27.0

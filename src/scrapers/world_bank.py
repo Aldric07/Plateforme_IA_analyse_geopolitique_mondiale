@@ -58,10 +58,16 @@ JOIN_KEYS = ["country", "country_code", "year"]
 # On les filtre en excluant les codes ISO connus comme agrégats.
 # =========================
 AGGREGATE_CODES = {
-    "WLD","EUU","EMU","ECS","ECA","LCN","LAC","MEA","MNA","SSA","SSF",
-    "SAS","EAP","EAS","NAC","OED","HIC","MIC","LMC","UMC","LIC","LMY",
-    "HPC","IBD","IBT","IDA","IDB","IDX","PRE","PST","TSA","TSS","AFE",
-    "AFW","ARB","CEB","CSS","EAR","FCS","IDA","MNA","OSS","PSS","PST",
+    # Agrégats géographiques World Bank
+    "WLD","AFE","AFW","ARB","EAP","EAR","EAS","ECA","ECS","EUU","EMU",
+    "LAC","LCN","MEA","MNA","NAC","SAS","SSA","SSF",
+    # Agrégats par niveau de revenu
+    "HIC","MIC","LIC","LMC","UMC","LMY",
+    # Agrégats administratifs / classification WB
+    "CEB","CSS","FCS","HPC","IBD","IBT","IDA","IDB","IDX","OED","OSS",
+    "PRE","PSS","PST","SST","TEA","TEC","TLA","TMN","TSA","TSS","LDC","LTE",
+    # Territoires non souverains sans feature sur la carte 110m
+    "CHI",
 }
 
 def is_real_country(country_code: str) -> bool:

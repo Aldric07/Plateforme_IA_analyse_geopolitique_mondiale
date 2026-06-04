@@ -15,6 +15,7 @@ Lancement :
 
 from __future__ import annotations
 
+import json
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,7 +24,7 @@ from typing import Any
 import duckdb
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.core.prompt_router import list_prompts, run_prompt, PROMPTS_BY_ID
 from src.utils.config_loader import load_config
@@ -94,8 +95,127 @@ def root() -> dict:
         "api":     "WorldMap API",
         "version": "1.0.0",
         "docs":    "/docs",
-        "routes": ["/prompts", "/map-data/{prompt_id}", "/status", "/refresh/{pipeline}"],
+        "routes": [
+            "/prompts",
+            "/map-data/{prompt_id}",
+            "/correlation-summary",
+            "/status",
+            "/refresh/{pipeline}",
+        ],
     }
+
+
+@app.get("/analysis/{country_code}", tags=["Analysis"])
+async def analyze_country(
+    country_code: str,
+    model: str = "qwen2.5:3b",
+    prompt_label: str | None = None,
+    value_label:  str | None = None,
+    unit:         str | None = None,
+    value:        float | None = None,
+    rank:         int | None = None,
+    total:        int | None = None,
+) -> StreamingResponse:
+    """
+    Génère en streaming une analyse géopolitique pour un pays.
+    Les paramètres optionnels (prompt_label, value_label, unit, value, rank)
+    permettent de contextualiser l'analyse sur le classement affiché dans l'UI.
+    Réponse : Server-Sent Events  data: {"token": "..."} puis data: [DONE]
+    """
+    if not db_exists():
+        raise HTTPException(503, "Base de données non initialisée.")
+
+    from src.analysis.llm_interpreter import is_ollama_available, stream_country_analysis
+
+    if not is_ollama_available():
+        raise HTTPException(
+            503,
+            "Ollama non disponible. Lance : ollama serve  puis  ollama pull llama3.2:3b",
+        )
+
+    cc = country_code.upper()
+    metric_context = {
+        "prompt_label": prompt_label,
+        "value_label":  value_label,
+        "unit":         unit,
+        "value":        value,
+        "rank":         rank,
+        "total":        total,
+    }
+
+    async def event_stream():
+        try:
+            for token in stream_country_analysis(cc, model, metric_context):
+                payload = json.dumps({"token": token}, ensure_ascii=False)
+                yield f"data: {payload}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'token': f'[Erreur : {e}]'})}\n\n"
+        finally:
+            yield "data: [DONE]\n\n"
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
+@app.get("/ollama/status", tags=["Analysis"])
+def ollama_status() -> dict:
+    """Vérifie si Ollama tourne et liste les modèles disponibles."""
+    from src.analysis.llm_interpreter import is_ollama_available, available_models
+    ok     = is_ollama_available()
+    models = available_models() if ok else []
+    return {"available": ok, "models": models}
+
+
+@app.get("/context/{country_code}", tags=["Analysis"])
+def get_country_context(country_code: str, n_articles: int = 8) -> dict:
+    """
+    Retourne le contexte LLM structuré pour un pays (toutes sources).
+    Inclut : GDELT, World Bank, WHR, articles NewsAPI.
+    """
+    if not db_exists():
+        raise HTTPException(status_code=503, detail="Base de données non initialisée.")
+    try:
+        from src.analysis.llm_context_builder import build_country_context
+        return build_country_context(country_code.upper(), n_articles)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/context/{country_code}/prompt", tags=["Analysis"])
+def get_country_prompt(country_code: str, n_articles: int = 8) -> dict:
+    """
+    Retourne le prompt LLM formaté pour un pays, prêt à envoyer à Mistral/Llama.
+    """
+    if not db_exists():
+        raise HTTPException(status_code=503, detail="Base de données non initialisée.")
+    try:
+        from src.analysis.llm_context_builder import build_llm_prompt
+        prompt = build_llm_prompt(country_code.upper(), n_articles)
+        return {"country_code": country_code.upper(), "prompt": prompt}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/correlation-summary", tags=["Analysis"])
+def correlation_summary() -> dict[str, Any]:
+    """Retourne un résumé d'analyse de corrélations entre les indicateurs."""
+    if not db_exists():
+        raise HTTPException(
+            status_code = 503,
+            detail      = "Base de données non initialisée. Lance l'orchestrateur d'abord.",
+        )
+
+    try:
+        from src.analysis.correlation_engine import run_correlation_analysis
+        from src.analysis.llm_interpreter import interpret_correlations
+
+        results = run_correlation_analysis(top_n=15)
+        return interpret_correlations(results, top_n=5)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 @app.get("/status", tags=["Status"])

@@ -106,7 +106,7 @@ def clean_world_happiness_dataset(df: pl.DataFrame) -> pl.DataFrame:
 
 def clean_newsapi_dataset(df: pl.DataFrame) -> pl.DataFrame:
     """Nettoie le dataset NewsAPI avant stockage."""
-    required = ["article_id", "query", "country", "title", "url", "date"]
+    required = ["article_id", "query", "country", "country_code", "title", "url", "date"]
     df = drop_invalid_rows(df, required)
     df = filter_year_range(df, "year", 2000, CURRENT_YEAR)
     df = drop_duplicates(df, ["article_id"])

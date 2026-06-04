@@ -46,6 +46,7 @@ def check_db_tables() -> dict[str, int]:
         "world_bank_data":    0,
         "world_happiness":    0,
         "newsapi_articles":   0,
+        "gdelt_events":       0,
     }
     if not Path(DB_PATH).exists():
         return tables
@@ -120,6 +121,23 @@ def run_news() -> bool:
 
 
 # ─────────────────────────────────────────────
+# PIPELINE : GDELT
+# ─────────────────────────────────────────────
+def run_gdelt() -> bool:
+    log("Démarrage GDELT pipeline...", "START")
+    t0 = time.time()
+    try:
+        from src.scrapers.gdelt_scraper import run_pipeline as gdelt_pipeline
+        gdelt_pipeline()
+        log(f"GDELT terminé en {time.time()-t0:.1f}s", "OK")
+        return True
+    except Exception as e:
+        log(f"GDELT échoué : {e}", "ERROR")
+        traceback.print_exc()
+        return False
+
+
+# ─────────────────────────────────────────────
 # PIPELINE : CORRELATION
 # ─────────────────────────────────────────────
 
@@ -133,6 +151,32 @@ def run_correlation() -> bool:
         return True
     except Exception as e:
         log(f"Correlation échoué : {e}", "ERROR")
+        traceback.print_exc()
+        return False
+
+
+# ─────────────────────────────────────────────
+# PIPELINE : LLM / INTERPRÉTATION
+# ─────────────────────────────────────────────
+
+def run_llm() -> bool:
+    log("Démarrage LLM pipeline...", "START")
+    t0 = time.time()
+    try:
+        from src.analysis.correlation_engine import run_correlation_analysis
+        from src.analysis.llm_interpreter import interpret_correlations
+
+        results = run_correlation_analysis(top_n=15)
+        summary = interpret_correlations(results, top_n=6)
+
+        output_path = Path("data/processed/correlation_insights.txt")
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(summary["summary"], encoding="utf-8")
+
+        log(f"LLM interprétation sauvegardée : {output_path}", "OK")
+        return True
+    except Exception as e:
+        log(f"LLM échoué : {e}", "ERROR")
         traceback.print_exc()
         return False
 
@@ -174,8 +218,16 @@ def run_all(only: str | None = None) -> None:
         results["news"] = run_news()
         print()
 
+    if only in (None, "gdelt"):
+        results["gdelt"] = run_gdelt()
+        print()
+
     if only in (None, "corr"):
         results["correlation"] = run_correlation()
+        print()
+
+    if only in (None, "llm"):
+        results["llm"] = run_llm()
         print()
 
     # Rapport final
@@ -197,7 +249,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Orchestrateur des pipelines de scraping")
     parser.add_argument(
         "--only",
-        choices=["wb", "whr", "news", "corr"],
+        choices=["wb", "whr", "news", "gdelt", "corr", "llm"],
         default=None,
         help="Lancer uniquement un pipeline spécifique",
     )
