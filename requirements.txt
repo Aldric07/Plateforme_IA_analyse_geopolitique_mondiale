@@ -14,9 +14,8 @@ scipy>=1.11.0
 fastapi>=0.110.0
 uvicorn[standard]>=0.29.0
 
-# LLM — Ollama local (qwen2.5:3b)
-# Le CLI Ollama s'installe séparément : curl -fsSL https://ollama.com/install.sh | sh
-ollama>=0.6.0
+# LLM — Groq (llama-3.1-8b-instant, gratuit, ~500 tok/s)
+groq>=0.11.0
 
 # Utils
 python-dotenv>=1.0.0

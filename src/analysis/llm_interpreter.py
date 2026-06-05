@@ -3,82 +3,98 @@ llm_interpreter.py
 ------------------
 Deux responsabilités :
   1. Formatage des corrélations statistiques (endpoint /correlation-summary)
-  2. Intégration Ollama — génération de narrations géopolitiques par pays
+  2. Intégration Groq — génération rapide de narrations géopolitiques par pays
 
-Modèle par défaut : qwen2.5:3b
-Variables d'env   : OLLAMA_MODEL, OLLAMA_HOST
+Modèle : llama-3.1-8b-instant (gratuit, ~500 tok/s, 14 400 req/jour)
+Variable d'env : GROQ_API_KEY
 """
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass
 from typing import Generator, Iterable
 
-import requests as req
 from dotenv import load_dotenv
 
 from src.analysis.correlation_engine import CorrelationResult
 
 load_dotenv()
 
-OLLAMA_HOST   = os.getenv("OLLAMA_HOST",  "http://localhost:11434")
-DEFAULT_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_MODEL   = os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")
+
+SYSTEM_PROMPT = (
+    "Tu es un analyste géopolitique expert. "
+    "Tu fournis des analyses factuelles, précises et nuancées en français. "
+    "Tu utilises les données fournies ET tes connaissances générales sur le pays. "
+    "Tu rédiges uniquement du texte continu : pas de markdown, pas de titres, "
+    "pas de listes, pas de ** ni de #. Style analytique et factuel."
+)
 
 
 # ════════════════════════════════════════
-# OLLAMA — utilitaires
+# GROQ — utilitaires
 # ════════════════════════════════════════
 
-def is_ollama_available() -> bool:
+def _client():
     try:
-        r = req.get(f"{OLLAMA_HOST}/api/tags", timeout=3)
-        return r.status_code == 200
+        from groq import Groq
+        return Groq(api_key=GROQ_API_KEY)
+    except ImportError:
+        raise RuntimeError("Package manquant : pip install groq")
+
+
+def is_groq_available() -> bool:
+    if not GROQ_API_KEY:
+        return False
+    try:
+        client = _client()
+        client.chat.completions.create(
+            model=GROQ_MODEL,
+            messages=[{"role": "user", "content": "ok"}],
+            max_tokens=1,
+        )
+        return True
     except Exception:
         return False
 
 
 def available_models() -> list[str]:
-    try:
-        r = req.get(f"{OLLAMA_HOST}/api/tags", timeout=3)
-        return [m["name"] for m in r.json().get("models", [])]
-    except Exception:
-        return []
+    return [GROQ_MODEL]
 
 
-def stream_ollama(prompt: str, model: str = DEFAULT_MODEL) -> Generator[str, None, None]:
-    """Yield tokens depuis Ollama (SSE pour /analysis/{cc})."""
+# ════════════════════════════════════════
+# STREAMING — analyse pays
+# ════════════════════════════════════════
+
+def stream_groq(prompt: str, model: str = GROQ_MODEL) -> Generator[str, None, None]:
+    """Yield tokens depuis Groq (SSE pour /analysis/{cc})."""
+    if not GROQ_API_KEY:
+        yield "[Erreur : GROQ_API_KEY manquante dans .env]"
+        return
     try:
-        with req.post(
-            f"{OLLAMA_HOST}/api/generate",
-            json={"model": model, "prompt": prompt, "stream": True, "num_predict": 220},
+        client = _client()
+        stream = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user",   "content": prompt},
+            ],
+            max_tokens=400,
+            temperature=0.7,
             stream=True,
-            timeout=180,
-        ) as r:
-            if r.status_code != 200:
-                yield f"\n[Erreur Ollama HTTP {r.status_code}]"
-                return
-            for raw_line in r.iter_lines():
-                if not raw_line:
-                    continue
-                try:
-                    data = json.loads(raw_line)
-                except json.JSONDecodeError:
-                    continue
-                token = data.get("response", "")
-                if token:
-                    yield token
-                if data.get("done"):
-                    break
-    except req.exceptions.ConnectionError:
-        yield "\n[Ollama non disponible — lance : ollama serve]"
+        )
+        for chunk in stream:
+            token = chunk.choices[0].delta.content
+            if token:
+                yield token
     except Exception as e:
-        yield f"\n[Erreur : {e}]"
+        yield f"[Erreur Groq : {e}]"
 
 
-def generate_text(prompt: str, model: str = DEFAULT_MODEL) -> str:
-    return "".join(stream_ollama(prompt, model))
+def generate_text(prompt: str, model: str = GROQ_MODEL) -> str:
+    return "".join(stream_groq(prompt, model))
 
 
 # ════════════════════════════════════════
@@ -87,24 +103,24 @@ def generate_text(prompt: str, model: str = DEFAULT_MODEL) -> str:
 
 def stream_country_analysis(
     country_code: str,
-    model: str = DEFAULT_MODEL,
+    model: str = GROQ_MODEL,
     metric_context: dict | None = None,
 ) -> Generator[str, None, None]:
     from src.analysis.llm_context_builder import build_llm_prompt
     prompt = build_llm_prompt(country_code.upper(), n_articles=4, metric_context=metric_context)
-    yield from stream_ollama(prompt, model)
+    yield from stream_groq(prompt, model)
 
 
 def generate_country_analysis(
     country_code: str,
-    model: str = DEFAULT_MODEL,
+    model: str = GROQ_MODEL,
     metric_context: dict | None = None,
 ) -> str:
     return "".join(stream_country_analysis(country_code, model, metric_context))
 
 
 # ════════════════════════════════════════
-# CORRÉLATIONS — formatage (existant)
+# CORRÉLATIONS — formatage (inchangé)
 # ════════════════════════════════════════
 
 @dataclass
@@ -131,10 +147,7 @@ def _format_row(result: CorrelationResult) -> str:
     )
 
 
-def summarize_correlations(
-    results: Iterable[CorrelationResult],
-    top_n: int = 5,
-) -> InterpretationSummary:
+def summarize_correlations(results: Iterable[CorrelationResult], top_n: int = 5) -> InterpretationSummary:
     results = sorted(results, key=lambda r: abs(r.pearson), reverse=True)
     if not results:
         return InterpretationSummary("Aucune corrélation détectée.", [], [], 0)
@@ -158,23 +171,15 @@ def summarize_correlations(
     )
 
 
-def interpret_correlations(
-    results: Iterable[CorrelationResult],
-    top_n: int = 5,
-) -> dict[str, object]:
+def interpret_correlations(results: Iterable[CorrelationResult], top_n: int = 5) -> dict:
     s = summarize_correlations(results, top_n)
-    return {
-        "summary":      s.summary,
-        "top_positive": s.top_positive,
-        "top_negative": s.top_negative,
-        "total_pairs":  s.total_pairs,
-    }
+    return {"summary": s.summary, "top_positive": s.top_positive,
+            "top_negative": s.top_negative, "total_pairs": s.total_pairs}
 
 
 if __name__ == "__main__":
     import sys
     cc = sys.argv[1] if len(sys.argv) > 1 else "FRA"
-    print(f"Ollama disponible : {is_ollama_available()}")
-    print(f"Modèles : {available_models()}")
-    print(f"\nAnalyse {cc}...\n")
+    print(f"Groq disponible : {is_groq_available()}")
+    print(f"Modèle : {GROQ_MODEL}\n")
     print(generate_country_analysis(cc))

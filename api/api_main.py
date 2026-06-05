@@ -108,7 +108,7 @@ def root() -> dict:
 @app.get("/analysis/{country_code}", tags=["Analysis"])
 async def analyze_country(
     country_code: str,
-    model: str = "qwen2.5:3b",
+    model: str = "llama-3.1-8b-instant",
     prompt_label: str | None = None,
     value_label:  str | None = None,
     unit:         str | None = None,
@@ -125,13 +125,10 @@ async def analyze_country(
     if not db_exists():
         raise HTTPException(503, "Base de données non initialisée.")
 
-    from src.analysis.llm_interpreter import is_ollama_available, stream_country_analysis
+    from src.analysis.llm_interpreter import is_groq_available, stream_country_analysis
 
-    if not is_ollama_available():
-        raise HTTPException(
-            503,
-            "Ollama non disponible. Lance : ollama serve  puis  ollama pull llama3.2:3b",
-        )
+    if not is_groq_available():
+        raise HTTPException(503, "Groq non disponible. Vérifie GROQ_API_KEY dans .env")
 
     cc = country_code.upper()
     metric_context = {
@@ -162,11 +159,10 @@ async def analyze_country(
 
 @app.get("/ollama/status", tags=["Analysis"])
 def ollama_status() -> dict:
-    """Vérifie si Ollama tourne et liste les modèles disponibles."""
-    from src.analysis.llm_interpreter import is_ollama_available, available_models
-    ok     = is_ollama_available()
-    models = available_models() if ok else []
-    return {"available": ok, "models": models}
+    """Vérifie si Groq est disponible."""
+    from src.analysis.llm_interpreter import is_groq_available, available_models, GROQ_MODEL
+    ok = is_groq_available()
+    return {"available": ok, "models": [GROQ_MODEL] if ok else [], "provider": "groq"}
 
 
 @app.get("/context/{country_code}", tags=["Analysis"])
